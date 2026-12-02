@@ -264,31 +264,49 @@
                                 @break
 
                             @case(18)
+                                @php
+                                    // Legacy: the name box autocompleted from the profile's Participant
+                                    // list (formbuilder/get_participant_list). A <datalist> offers the same
+                                    // names while typing, and stays attached to every "Add another" copy.
+                                    $slParticipantNames ??= \App\Models\Participant::query()
+                                        ->where('profile_id', $profile->id)
+                                        ->orderBy('name')
+                                        ->pluck('name')
+                                        ->map(fn ($n): string => trim((string) $n))
+                                        ->filter()
+                                        ->unique()
+                                        ->values();
+                                    $slOldNames = old('answers.'.$qid);
+                                    $slOldName = is_array($slOldNames) ? ($slOldNames[0] ?? '') : (is_string($slOldNames) ? $slOldNames : '');
+                                @endphp
                                 <label>{{ $question->question_text ?: 'Name' }}{!! $star !!}</label>
-                                @if ($question->participant_include_signature)
-                                    {{-- With a signature pad this stays single-instance (one canvas). --}}
-                                    <input type="text" name="answers[{{ $qid }}]" value="{{ is_string(old('answers.'.$qid)) ? old('answers.'.$qid) : '' }}" placeholder="Full name" {{ $required }}>
-                                    @if ($question->participant_include_employer)
-                                        <label>Employer / company{!! $star !!}</label>
-                                        <input type="text" name="answers_meta[{{ $qid }}][employer]" value="{{ old('answers_meta.'.$qid.'.employer') }}" {{ $required }}>
-                                    @endif
-                                    <label>Signature{!! $star !!}</label>
-                                    <div class="signature-wrap">
-                                        <canvas id="sig-{{ $qid }}" width="320" height="120"></canvas>
-                                        <input type="hidden" name="answers_meta[{{ $qid }}][signature]" id="sig-input-{{ $qid }}">
-                                        <p style="margin:.35rem 0;"><button type="button" class="btn-outline btn" onclick="clearSig({{ $qid }})">Clear signature</button></p>
+                                {{-- Legacy add_another_participant: every participant entry - name, employer
+                                     and (when switched on) signature - repeats with "Add another", the same
+                                     way the Signature panel does. --}}
+                                <div class="sl-repeat" data-sl-repeat>
+                                    <div class="sl-repeat-item">
+                                        <input type="text" name="answers[{{ $qid }}][]" value="{{ $slOldName }}" placeholder="Full name" autocomplete="off" @if ($slParticipantNames->isNotEmpty()) list="sl-participants-{{ $qid }}" @endif {{ $required }}>
+                                        @if ($question->participant_include_employer)
+                                            <label>Employer / company{!! $star !!}</label>
+                                            <input type="text" name="answers_meta[{{ $qid }}][employer][]" value="{{ old('answers_meta.'.$qid.'.employer.0') }}" {{ $required }}>
+                                        @endif
+                                        @if ($question->participant_include_signature)
+                                            <label>Signature{!! $star !!}</label>
+                                            <div class="signature-wrap">
+                                                <canvas class="sl-sig-canvas" width="320" height="120"></canvas>
+                                                <input type="hidden" name="answers_meta[{{ $qid }}][signature][]" class="sl-sig-input">
+                                                <p style="margin:.35rem 0;"><button type="button" class="btn-outline btn sl-sig-clear">Clear signature</button></p>
+                                            </div>
+                                        @endif
                                     </div>
-                                @else
-                                    {{-- Legacy "Add another": collect multiple participants in one submission. --}}
-                                    <div class="sl-repeat" data-sl-repeat>
-                                        <div class="sl-repeat-item">
-                                            <input type="text" name="answers[{{ $qid }}][]" value="{{ old('answers.'.$qid.'.0') }}" placeholder="Full name" {{ $required }}>
-                                            @if ($question->participant_include_employer)
-                                                <input type="text" name="answers_meta[{{ $qid }}][employer][]" value="{{ old('answers_meta.'.$qid.'.employer.0') }}" placeholder="Employer / company{{ $question->is_mandatory ? ' *' : '' }}" style="margin-top:.35rem;" {{ $required }}>
-                                            @endif
-                                        </div>
-                                        <a href="javascript:;" class="sl-add-another" style="display:inline-block;margin-top:.4rem;font-size:.9rem;color:#008C00;font-weight:600;">+ Add another</a>
-                                    </div>
+                                    <a href="javascript:;" class="sl-add-another" style="display:inline-block;margin-top:.4rem;font-size:.9rem;color:#008C00;font-weight:600;">+ Add another</a>
+                                </div>
+                                @if ($slParticipantNames->isNotEmpty())
+                                    <datalist id="sl-participants-{{ $qid }}">
+                                        @foreach ($slParticipantNames as $slParticipantName)
+                                            <option value="{{ $slParticipantName }}"></option>
+                                        @endforeach
+                                    </datalist>
                                 @endif
                                 @break
 
@@ -498,15 +516,13 @@
                                         bad = true;
                                     }
                                 });
-                            } else if (type === 16) {
+                            } else if (type === 16 || type === 18) {
+                                // Every entry's signature (participant entries repeat too).
                                 q.querySelectorAll('.sl-sig-input').forEach(function (sig) {
                                     if (!sig.value) {
                                         bad = true;
                                     }
                                 });
-                            } else if (type === 18) {
-                                var sig18 = q.querySelector('input[type="hidden"][id^="sig-input-"]');
-                                bad = !!sig18 && !sig18.value;
                             }
                             if (bad) {
                                 missing.push(q);

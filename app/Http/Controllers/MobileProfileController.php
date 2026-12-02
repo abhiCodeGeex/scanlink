@@ -276,6 +276,12 @@ class MobileProfileController extends Controller
                 continue;
             }
 
+            // A participant name with a signature pad repeats like the Signature panel and has
+            // its own pass below (one instance per participant).
+            if ($question && (int) $question->question_type_id === 18 && $question->participant_include_signature) {
+                continue;
+            }
+
             // Legacy Covid check-in stores fields joined with ::: in fixed order.
             if ($question && (int) $question->question_type_id === 25) {
                 $parts = [
@@ -497,6 +503,57 @@ class MobileProfileController extends Controller
             }
         }
 
+        // Participant name with a signature pad (type 18): "Add another" repeats name, employer
+        // and signature, so each participant is stored like a Signature panel entry - an
+        // "@@ROW@@" instance of "@@F@@" name=/employer=/signature= fields - and the report,
+        // email and PDF show every participant with their own signature.
+        foreach ($questions as $partQuestion) {
+            if ((int) $partQuestion->question_type_id !== 18 || ! $partQuestion->participant_include_signature) {
+                continue;
+            }
+
+            $qid = $partQuestion->question_id;
+            $meta = $validated['answers_meta'][$qid] ?? $validated['answers_meta'][(string) $qid] ?? [];
+            $meta = is_array($meta) ? $meta : [];
+            $rawNames = $rawAnswers[$qid] ?? $rawAnswers[(string) $qid] ?? [];
+
+            $columns = [
+                'name' => is_array($rawNames) ? array_values($rawNames) : [$rawNames],
+                'employer' => is_array($meta['employer'] ?? null) ? array_values($meta['employer']) : [$meta['employer'] ?? ''],
+                'signature' => is_array($meta['signature'] ?? null) ? array_values($meta['signature']) : [$meta['signature'] ?? ''],
+            ];
+
+            if (! $partQuestion->participant_include_employer) {
+                unset($columns['employer']);
+            }
+
+            $rowCount = max(array_map('count', $columns));
+            $instances = [];
+
+            for ($i = 0; $i < $rowCount; $i++) {
+                $segments = [];
+                foreach ($columns as $field => $values) {
+                    $value = trim((string) ($values[$i] ?? ''));
+                    $value = str_replace(['@@ROW@@', '@@F@@'], ' ', $value);
+                    if ($field === 'signature' && str_starts_with($value, 'data:image')) {
+                        $value = $this->storeSignatureImage($value, (int) $profile->id) ?? '';
+                    }
+                    if ($value !== '') {
+                        $segments[] = $field.'='.$value;
+                    }
+                }
+                if ($segments !== []) {
+                    $instances[] = implode('@@F@@', $segments);
+                }
+            }
+
+            if ($instances !== []) {
+                $answerMap[$qid] = implode('@@ROW@@', $instances);
+            } else {
+                unset($answerMap[$qid]);
+            }
+        }
+
         // Collect EVERY missing mandatory question (keyed per question) so the form can
         // highlight the exact fields and scroll to the first one — never fail silently.
         $missingMandatory = [];
@@ -579,8 +636,13 @@ class MobileProfileController extends Controller
                     }
                 }
 
-                if ($question->participant_include_signature && ! filled($rawMeta['signature'] ?? null)) {
-                    $incomplete = true;
+                if ($question->participant_include_signature) {
+                    // One drawing per participant entered.
+                    $signatures = $rawMeta['signature'] ?? null;
+                    $signatures = is_array($signatures) ? $signatures : [$signatures];
+                    if (count($signatures) < count($names) || ! $this->allFilled($signatures)) {
+                        $incomplete = true;
+                    }
                 }
 
                 if ($incomplete) {

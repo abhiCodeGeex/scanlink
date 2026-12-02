@@ -6,6 +6,7 @@ use App\Models\Client;
 use App\Models\FormBuilderAnswer;
 use App\Models\FormBuilderQuestion;
 use App\Models\FormBuilderQuestionOption;
+use App\Models\Participant;
 use App\Models\Profile;
 use Illuminate\Foundation\Http\Middleware\PreventRequestForgery;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -169,8 +170,66 @@ class MandatoryFormAnswersTest extends TestCase
 
         $html = $this->get("/{$this->client->url}/{$this->profile->id}")->getContent();
 
-        $this->assertMatchesRegularExpression('/Employer \/ company <span class="mandatory_field">\*<\/span><\/label>\s*<input type="text" name="answers_meta\[710\]\[employer\]"[^>]*required/', $html);
+        // Repeatable now (profile 2050): one employer per participant entry.
+        $this->assertMatchesRegularExpression('/Employer \/ company <span class="mandatory_field">\*<\/span><\/label>\s*<input type="text" name="answers_meta\[710\]\[employer\]\[\]"[^>]*required/', $html);
         $this->assertMatchesRegularExpression('/<label>Signature <span class="mandatory_field">\*<\/span><\/label>/', $html);
+    }
+
+    /**
+     * Profile 2050: a participant with a signature pad had no "Add another" (one canvas only),
+     * and the name box did not offer the Participant list as legacy's autocomplete did.
+     */
+    #[Test]
+    public function participants_with_signatures_repeat_and_offer_the_participant_list(): void
+    {
+        $this->question(711, 18, ['participant_include_signature' => true, 'participant_include_employer' => true]);
+        Participant::query()->create(['profile_id' => $this->profile->id, 'name' => 'Zoe Listed', 'employer_cmp' => '', 'due_date' => now()->toDateString(), 'participated_date' => now()->toDateString(), 'is_participated' => false]);
+        Participant::query()->create(['profile_id' => $this->profile->id, 'name' => 'Adam Listed', 'employer_cmp' => '', 'due_date' => now()->toDateString(), 'participated_date' => now()->toDateString(), 'is_participated' => false]);
+
+        $html = $this->get("/{$this->client->url}/{$this->profile->id}")->getContent();
+
+        // Repeatable entry with its own pad, plus Add another.
+        $this->assertMatchesRegularExpression('/data-sl-repeat>\s*<div class="sl-repeat-item">\s*<input type="text" name="answers\[711\]\[\]"[^>]*list="sl-participants-711"/', $html);
+        $this->assertStringContainsString('name="answers_meta[711][signature][]" class="sl-sig-input"', $html);
+        $this->assertMatchesRegularExpression('/answers_meta\[711\]\[signature\]\[\].*?sl-add-another/s', $html);
+
+        // The profile's Participant list, alphabetical.
+        $this->assertMatchesRegularExpression('/<datalist id="sl-participants-711">\s*<option value="Adam Listed"><\/option>\s*<option value="Zoe Listed"><\/option>/', $html);
+    }
+
+    #[Test]
+    public function two_participants_each_need_and_keep_their_own_signature(): void
+    {
+        $this->question(712, 18, ['participant_include_signature' => true, 'participant_include_employer' => true]);
+
+        // The second participant has not signed.
+        $this->submit([
+            'answers' => [712 => ['Ann', 'Bob']],
+            'answers_meta' => [712 => ['employer' => ['Acme', 'Beta'], 'signature' => [self::SIG, '']]],
+        ])->assertSessionHasErrors('q_712');
+        $this->assertSame(0, FormBuilderAnswer::query()->count());
+
+        $this->submit([
+            'answers' => [712 => ['Ann', 'Bob']],
+            'answers_meta' => [712 => ['employer' => ['Acme', 'Beta'], 'signature' => [self::SIG, self::SIG]]],
+        ])->assertSessionHasNoErrors();
+
+        $saved = (string) FormBuilderAnswer::query()->where('question_id', 712)->value('question_answer');
+        $rows = explode('@@ROW@@', $saved);
+
+        $this->assertCount(2, $rows, 'one stored entry per participant');
+        $this->assertStringStartsWith('name=Ann@@F@@employer=Acme@@F@@signature=', $rows[0]);
+        $this->assertStringStartsWith('name=Bob@@F@@employer=Beta@@F@@signature=', $rows[1]);
+        $this->assertStringNotContainsString('data:image', $saved, 'signatures are stored as image files');
+
+        // Both are marked as participated on the profile's list.
+        $this->assertSame(2, Participant::query()->where('profile_id', $this->profile->id)->where('is_participated', true)->count());
+
+        // Report / email / PDF show each participant with their own signature.
+        $presented = \App\Support\FormSubmissionPresenter::signatureRows($saved);
+        $this->assertCount(2, $presented);
+        $this->assertSame('Ann', $presented[0][0]['value']);
+        $this->assertTrue($presented[1][2]['is_signature']);
     }
 
     #[Test]

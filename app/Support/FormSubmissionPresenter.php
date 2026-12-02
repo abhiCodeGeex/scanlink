@@ -209,7 +209,9 @@ class FormSubmissionPresenter
         // Repeatable signature element (type 16): each entry is stored as an "@@ROW@@"-delimited
         // instance of "@@F@@"-delimited "slug=value" fields (name/employer/email/phone/signature).
         // (Old single-signature answers start with "data:image" and are handled above.)
-        if ($typeId === 16 && (
+        // Participant names with signatures (type 18) are stored the same way, one instance per
+        // participant (name / employer / signature).
+        if (in_array($typeId, [16, 18], true) && (
             str_contains($raw, '@@ROW@@')
             || str_contains($raw, '@@F@@')
             || preg_match('/^(name|employer|email|phone|signature)=/', $raw)
