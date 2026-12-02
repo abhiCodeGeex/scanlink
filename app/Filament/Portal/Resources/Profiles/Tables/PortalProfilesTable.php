@@ -34,6 +34,10 @@ class PortalProfilesTable
             ->defaultSort('id', 'desc')
             ->searchable()
             ->searchPlaceholder('Search')
+            // Whole-phrase search, as legacy (code_profile_name LIKE '%phrase%'). Filament splits
+            // terms by default, so "LD Build" meant "ld" AND "build" anywhere - every "Builders"
+            // and "Building" matched (580 for HIA) and the 5 LD Build codes sat on page 37.
+            ->splitSearchTerms(false)
             // Apply filters immediately so state stays in sync when paginating.
             ->deferFilters(false)
             ->persistFiltersInSession()
@@ -55,7 +59,11 @@ class PortalProfilesTable
                 TextColumn::make('id')
                     ->label('Profile No.')
                     ->sortable()
-                    ->searchable()
+                    // Legacy matched the profile number exactly (profiles.id = 'term'); a LIKE
+                    // made "45" also find 145, 4512, ...
+                    ->searchable(query: fn ($query, string $search) => ctype_digit(trim($search))
+                        ? $query->where('profiles.id', (int) trim($search))
+                        : $query->whereRaw('1 = 0'))
                     ->toggleable()
                     ->alignCenter(),
                 TextColumn::make('code_profile_name')
