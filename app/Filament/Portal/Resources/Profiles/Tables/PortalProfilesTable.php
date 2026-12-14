@@ -15,6 +15,8 @@ use App\Filament\Support\SearchTableFilter;
 use App\Filament\Support\TableFilterDefaults;
 use App\Models\Profile;
 use App\Services\CodeReleaseService;
+use App\Services\ProfileDraftSlotService;
+use App\Services\ProfileDuplicator;
 use App\Services\ProfileQrService;
 use App\Support\LegacyEquipmentTypeLabels;
 use Filament\Actions\Action;
@@ -260,6 +262,52 @@ class PortalProfilesTable
                     ->visible(fn (): bool => InteractsWithClientMembership::memberCanAccessVisitorLog(
                         InteractsWithClientMembership::portalMembership(),
                     )),
+                // A copy of the profile on the next unused code from Code Balance: new profile
+                // number, same template type, everything copied except the Code Profile Name and
+                // the Form name, which start blank (ProfileDuplicator).
+                Action::make('duplicate')
+                    ->label('Duplicate profile')
+                    ->iconButton()
+                    ->tooltip('Duplicate profile')
+                    ->icon('heroicon-o-document-duplicate')
+                    ->requiresConfirmation()
+                    ->modalIcon('heroicon-o-document-duplicate')
+                    ->modalHeading('Duplicate this profile?')
+                    ->modalDescription(fn (Profile $record): string => self::duplicateDescription($record))
+                    ->modalSubmitActionLabel('Duplicate')
+                    ->action(function (Profile $record, HasTable $livewire): void {
+                        if (self::blockIfExpired($record)) {
+                            return;
+                        }
+
+                        $member = InteractsWithClientMembership::portalMembership();
+
+                        try {
+                            $copy = app(ProfileDuplicator::class)->duplicate($record, $member);
+                        } catch (\RuntimeException $exception) {
+                            Notification::make()
+                                ->title($exception->getMessage())
+                                ->danger()
+                                ->send();
+
+                            return;
+                        }
+
+                        Notification::make()
+                            ->title('Profile duplicated as profile number '.$copy->id.'.')
+                            ->body('Give the copy its Code Profile Name and Form name, then Save.')
+                            ->success()
+                            ->send();
+
+                        if (InteractsWithClientMembership::memberCanEditCode($member)) {
+                            $livewire->redirect(ProfileResource::getUrl('edit', ['record' => $copy]));
+                        }
+                    })
+                    // Making a copy uses up a code, exactly like "Add a New Code".
+                    ->visible(fn (Profile $record): bool => ProfileDuplicator::canDuplicate($record)
+                        && InteractsWithClientMembership::memberCanAddCode(
+                            InteractsWithClientMembership::portalMembership(),
+                        )),
                 DeleteAction::make()
                     ->label('Delete')
                     ->iconButton()
@@ -291,6 +339,17 @@ class PortalProfilesTable
             ->emptyStateDescription(fn (): ?string => ProfileResource::canCreate()
                 ? 'Use “Add a New Code” to create a code profile.'
                 : null));
+    }
+
+    private static function duplicateDescription(Profile $record): string
+    {
+        $open = app(ProfileDraftSlotService::class)->slotCounts((int) $record->client_id)['open'];
+
+        $codes = $open === 1 ? '1 unused code' : $open.' unused codes';
+
+        return 'A copy of profile '.$record->id.' is made on your next unused code from Code Balance '
+            .'(you have '.$codes.'). It gets a new profile number and the same template type. '
+            .'The Code Profile Name and Form name start blank.';
     }
 
     /**
