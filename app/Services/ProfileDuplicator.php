@@ -5,6 +5,7 @@ namespace App\Services;
 use App\Models\ChecklistItem;
 use App\Models\ClientUser;
 use App\Models\Document;
+use App\Models\FormBuilderQuestion;
 use App\Models\Logo;
 use App\Models\LogoExtra;
 use App\Models\Picture;
@@ -274,6 +275,8 @@ class ProfileDuplicator
     {
         $this->formLibrary->copyFromProfile((int) $source->id, $copy);
 
+        $this->keepAppliedSources($source, $copy);
+
         $copy->refresh();
 
         $emails = $this->formBuilder->recipientsForProfile($source)
@@ -298,6 +301,44 @@ class ProfileDuplicator
         // Cast-aware compare: only write when something differs.
         if ($copy->isDirty()) {
             $copy->save();
+        }
+    }
+
+    /**
+     * copyFromProfile() stamps every cloned question "applied from profile:<id>", which makes
+     * the editor show "Use an existing form ✓ Profile #<id>" (and its × removes the questions).
+     * A duplicate's form is its own, so each question keeps the marker its original had
+     * (usually none). The copy's form is empty before the clone and both lists are read in
+     * question order, so they pair one to one.
+     */
+    private function keepAppliedSources(Profile $source, Profile $copy): void
+    {
+        if (! Schema::hasColumn('form_builder_question', 'applied_source')) {
+            return;
+        }
+
+        $sourceMarkers = FormBuilderQuestion::query()
+            ->where('profile_id', $source->id)
+            ->orderBy('question_order')
+            ->pluck('applied_source')
+            ->values();
+
+        $copyIds = FormBuilderQuestion::query()
+            ->where('profile_id', $copy->id)
+            ->orderBy('question_order')
+            ->pluck('question_id')
+            ->values();
+
+        if ($sourceMarkers->count() !== $copyIds->count()) {
+            return;
+        }
+
+        foreach ($copyIds as $index => $questionId) {
+            $marker = $sourceMarkers[$index];
+
+            FormBuilderQuestion::query()
+                ->where('question_id', $questionId)
+                ->update(['applied_source' => ($marker === null || $marker === '') ? null : $marker]);
         }
     }
 

@@ -272,9 +272,19 @@ class PortalProfilesTable
                     ->icon('heroicon-o-document-duplicate')
                     ->requiresConfirmation()
                     ->modalIcon('heroicon-o-document-duplicate')
-                    ->modalHeading('Duplicate this profile?')
+                    // With no unused code left the copy cannot be made: say so up front and
+                    // offer no Duplicate button (the service still refuses it server-side).
+                    ->modalHeading(fn (Profile $record): string => self::unusedCodes($record) > 0
+                        ? 'Duplicate this profile?'
+                        : 'No unused codes left')
                     ->modalDescription(fn (Profile $record): string => self::duplicateDescription($record))
                     ->modalSubmitActionLabel('Duplicate')
+                    ->modalSubmitAction(fn (Action $action, Profile $record): Action|false => self::unusedCodes($record) > 0
+                        ? $action
+                        : false)
+                    ->modalCancelActionLabel(fn (Profile $record): string => self::unusedCodes($record) > 0
+                        ? 'Cancel'
+                        : 'Close')
                     ->action(function (Profile $record, HasTable $livewire): void {
                         if (self::blockIfExpired($record)) {
                             return;
@@ -341,9 +351,20 @@ class PortalProfilesTable
                 : null));
     }
 
+    /** Unused codes left on Code Balance (the same count the Code Balance page shows). */
+    private static function unusedCodes(Profile $record): int
+    {
+        return (int) app(ProfileDraftSlotService::class)->slotCounts((int) $record->client_id)['open'];
+    }
+
     private static function duplicateDescription(Profile $record): string
     {
-        $open = app(ProfileDraftSlotService::class)->slotCounts((int) $record->client_id)['open'];
+        $open = self::unusedCodes($record);
+
+        if ($open === 0) {
+            return 'Duplicating a profile uses one unused code from Code Balance, and you have none left. '
+                .'Purchase codes, then duplicate profile '.$record->id.'.';
+        }
 
         $codes = $open === 1 ? '1 unused code' : $open.' unused codes';
 

@@ -304,7 +304,9 @@ class DuplicateProfileTest extends TestCase
         $question = $this->formQuestion(1, 'Tyres OK?', ['is_mandatory' => true]);
         FormBuilderQuestionOption::query()->create(['question_id' => $question->question_id, 'option_name' => 'Yes', 'question_option_type_id' => 1]);
         FormBuilderQuestionOption::query()->create(['question_id' => $question->question_id, 'option_name' => 'No', 'question_option_type_id' => 1]);
-        $this->formQuestion(2, 'Comments');
+        $hasMarker = Schema::hasColumn('form_builder_question', 'applied_source');
+        // The original's second question came from a library form; its first is its own.
+        $this->formQuestion(2, 'Comments', $hasMarker ? ['applied_source' => 'library:5'] : []);
         $this->formQuestion(3, 'Removed question', ['is_deleted' => true]);
         FormBuilderRecipient::query()->create(['form_id' => 77, 'recipient_email' => 'safety-team@yopmail.com']);
 
@@ -321,6 +323,12 @@ class DuplicateProfileTest extends TestCase
         $this->assertSame(['Yes', 'No'], FormBuilderQuestionOption::query()->where('question_id', $questions->first()->question_id)->orderBy('question_option_id')->pluck('option_name')->all());
 
         $this->assertSame(['safety-team@yopmail.com'], FormBuilderRecipient::query()->where('form_id', $formId)->pluck('recipient_email')->all());
+
+        // The copy's form is its own: the editor must not show "Use an existing form ✓ Profile #…".
+        // Each question keeps the marker its original had.
+        if ($hasMarker) {
+            $this->assertSame([null, 'library:5'], $questions->pluck('applied_source')->all());
+        }
 
         $this->assertSame('', (string) $copy->form_title);
         $this->assertSame((bool) $this->source->form_is_enable, (bool) $copy->form_is_enable);
@@ -457,6 +465,27 @@ class DuplicateProfileTest extends TestCase
             ->assertNoRedirect();
 
         $this->assertSame($profiles, Profile::query()->count());
+    }
+
+    public function test_the_dialog_says_there_are_no_unused_codes_instead_of_offering_duplicate(): void
+    {
+        $this->slot->forceFill(['update_or_not' => true])->save();
+
+        $action = Livewire::test(ListProfiles::class)
+            ->instance()
+            ->getTable()
+            ->getAction('duplicate')
+            ->record($this->source);
+
+        $this->assertSame('No unused codes left', $action->getModalHeading());
+        $this->assertStringContainsString('Purchase codes, then duplicate profile '.$this->source->id.'.', (string) $action->getModalDescription());
+        $this->assertNull($action->getModalSubmitAction(), 'no Duplicate button without an unused code');
+        $this->assertSame('Close', $action->getModalCancelActionLabel());
+
+        // With a code available the dialog offers Duplicate as before.
+        $this->slot->forceFill(['update_or_not' => false])->save();
+        $this->assertSame('Duplicate this profile?', $action->getModalHeading());
+        $this->assertNotNull($action->getModalSubmitAction());
     }
 
     private function duplicator(): ProfileDuplicator
