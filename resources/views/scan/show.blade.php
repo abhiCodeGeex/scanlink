@@ -548,9 +548,12 @@
             <h2>Checklist</h2>
             <ul class="checklist">
                 @foreach ($profile->checklistItems as $item)
+                    @php
+                        $itemChecked = in_array((int) $item->id, $checkedChecklistIds ?? [], true);
+                    @endphp
                     <li>
-                        <span class="{{ $item->datetime ? 'done' : '' }}">{{ $item->checklist_item }}</span>
-                        @if ($item->datetime)
+                        <span class="{{ $itemChecked ? 'done' : '' }}">{{ $item->checklist_item }}</span>
+                        @if ($itemChecked)
                             <form method="post" action="{{ route('scan.checklist.uncheck', [$clientUrl, $profile->id, $item->id]) }}">
                                 @csrf
                                 <button type="submit" class="btn btn-outline" style="padding:.35rem .6rem;font-size:.85rem;">Uncheck</button>

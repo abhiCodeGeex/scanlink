@@ -3,6 +3,7 @@
 namespace Tests\Feature\Portal;
 
 use App\Models\ChecklistItem;
+use App\Models\ChecklistItemChecked;
 use App\Models\Client;
 use App\Models\FormBuilderQuestion;
 use App\Models\FormBuilderQuestionOption;
@@ -95,15 +96,85 @@ class ScanPageTest extends TestCase
             'checklist_item' => 'Inspect brakes',
         ]);
 
+        $added = (string) $item->fresh()->getRawOriginal('datetime');
+
+        // One visitor: every request carries the same session cookie, as a phone's browser does.
+        $this->withCookie(config('session.cookie'), str_repeat('a', 40));
+
         $this->post("/{$this->client->url}/{$this->profile->id}/checklist/{$item->id}/check")
             ->assertRedirect("/{$this->client->url}/{$this->profile->id}");
 
-        $this->assertNotNull($item->fresh()->datetime);
+        // The tick is this visitor's (legacy checklist_item_checked); the item keeps its date.
+        $this->assertSame(1, ChecklistItemChecked::query()->where('checklist_item_id', $item->id)->count());
+        $this->assertSame($added, (string) $item->fresh()->getRawOriginal('datetime'));
+
+        // Ticking twice in one session stays one tick.
+        $this->post("/{$this->client->url}/{$this->profile->id}/checklist/{$item->id}/check");
+        $this->assertSame(1, ChecklistItemChecked::query()->where('checklist_item_id', $item->id)->count());
 
         $this->post("/{$this->client->url}/{$this->profile->id}/checklist/{$item->id}/uncheck")
             ->assertRedirect("/{$this->client->url}/{$this->profile->id}");
 
-        $this->assertNull($item->fresh()->datetime);
+        $this->assertSame(0, ChecklistItemChecked::query()->where('checklist_item_id', $item->id)->count());
+    }
+
+    public function test_a_new_checklist_item_shows_unticked_on_the_scan_page(): void
+    {
+        ChecklistItem::query()->create([
+            'profile_id' => $this->profile->id,
+            'checklist_item' => 'Inspect brakes',
+        ]);
+
+        $this->get("/{$this->client->url}/{$this->profile->id}")
+            ->assertOk()
+            ->assertSee('Inspect brakes')
+            ->assertDontSee('class="done"', false)
+            ->assertDontSee('Uncheck');
+    }
+
+    public function test_one_visitors_tick_does_not_show_for_another_visitor(): void
+    {
+        $item = ChecklistItem::query()->create([
+            'profile_id' => $this->profile->id,
+            'checklist_item' => 'Inspect brakes',
+        ]);
+
+        // Another visitor's session ticked it.
+        ChecklistItemChecked::query()->create([
+            'checklist_item_id' => $item->id,
+            'session_id' => 'someone-elses-session',
+            'ip' => '203.0.113.9',
+            'datetime' => now(),
+        ]);
+
+        $this->get("/{$this->client->url}/{$this->profile->id}")
+            ->assertOk()
+            ->assertSee('Inspect brakes')
+            ->assertDontSee('class="done"', false);
+    }
+
+    public function test_the_visitors_own_tick_shows_on_the_scan_page(): void
+    {
+        $item = ChecklistItem::query()->create([
+            'profile_id' => $this->profile->id,
+            'checklist_item' => 'Inspect brakes',
+        ]);
+
+        // This visitor's session, carried on the request by its cookie.
+        $sessionId = str_repeat('b', 40);
+        $this->withCookie(config('session.cookie'), $sessionId);
+
+        ChecklistItemChecked::query()->create([
+            'checklist_item_id' => $item->id,
+            'session_id' => $sessionId,
+            'ip' => '127.0.0.1',
+            'datetime' => now(),
+        ]);
+
+        $this->get("/{$this->client->url}/{$this->profile->id}")
+            ->assertOk()
+            ->assertSee('class="done"', false)
+            ->assertSee('Uncheck');
     }
 
     public function test_scan_page_renders_radio_options_for_form_questions(): void

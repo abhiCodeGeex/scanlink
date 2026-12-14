@@ -262,7 +262,9 @@ class ProfileDuplicator
             $this->copyRow($contact, ProfileContact::class, ['profile_id' => $copy->id, 'datestamp' => now()]);
         }
 
-        // The list itself; the ticks are what scanners did on the original.
+        // The list itself. datetime is when an item was added, so the copy's items are dated
+        // now; visitors' ticks (checklist_item_checked) belong to the original's items and are
+        // not copied.
         foreach ($source->checklistItems()->orderBy('id')->get() as $item) {
             $this->copyRow($item, ChecklistItem::class, ['profile_id' => $copy->id, 'datetime' => null]);
         }

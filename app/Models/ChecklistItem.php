@@ -24,7 +24,9 @@ class ChecklistItem extends Model
     {
         return [
             'checklist_item' => '',
-            'datetime' => '1970-01-01 00:00:00',
+            // When the item was added (legacy meaning). It is NOT the ticked state: ticks are
+            // per visitor session in checklist_item_checked (ChecklistItemChecked).
+            'datetime' => now()->format('Y-m-d H:i:s'),
         ];
     }
 

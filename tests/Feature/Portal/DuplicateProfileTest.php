@@ -219,11 +219,11 @@ class DuplicateProfileTest extends TestCase
 
         $item = ChecklistItem::query()->where('profile_id', $copy->id)->sole();
         $this->assertSame('Brakes', $item->checklist_item);
-        // Ticks are what scanners did on the original. The live column is NOT NULL, so the app
-        // stores "not ticked" as 1970-01-01 (FillsLegacyNotNullDefaults), as for any new item.
-        $fresh = ChecklistItem::query()->create(['profile_id' => $copy->id, 'checklist_item' => 'New']);
-        $this->assertSame((string) $fresh->getRawOriginal('datetime'), (string) $item->getRawOriginal('datetime'));
-        $this->assertSame('1970-01-01', $item->datetime?->toDateString());
+        // datetime is when the item was added (legacy meaning), so the copy's item is dated today.
+        $this->assertSame(now()->toDateString(), $item->datetime?->toDateString());
+
+        // Visitors' ticks stay with the original's items.
+        $this->assertSame(0, \App\Models\ChecklistItemChecked::query()->where('checklist_item_id', $item->id)->count());
 
         // The original keeps its rows.
         $this->assertDatabaseHas('weblink', ['profile_id' => $this->source->id]);

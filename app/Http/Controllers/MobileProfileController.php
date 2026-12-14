@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Models\ChecklistItem;
+use App\Models\ChecklistItemChecked;
 use App\Models\Client;
 use App\Models\AnaItemAnalytics;
 use App\Models\FormBuilderAnswer;
@@ -113,6 +114,10 @@ class MobileProfileController extends Controller
             // Legacy blanks the page content when scanned outside the activation window.
             'withinActivationWindow' => $portalPreview ? true : $profile->isWithinActivationWindow(),
             'scanHitId' => $scanHitId,
+            // Checklist ticks are per visitor session (legacy getChecklist_itemsByProfileId_ForCurrentSession).
+            'checkedChecklistIds' => $profile->checklistItems->isEmpty()
+                ? []
+                : ChecklistItemChecked::idsCheckedInSession((int) $profile->id, (string) $request->session()->getId()),
             'publicMediaUrl' => fn (?string $path): ?string => \App\Support\PublicMediaPath::url($path),
             'youtubeEmbedUrl' => fn (string $videoName): ?string => $this->youtubeEmbedUrl($videoName),
         ];
@@ -839,11 +844,17 @@ class MobileProfileController extends Controller
     {
         $profile = $this->resolveProfile($clientUrl, $profileId);
 
-        ChecklistItem::query()
+        $item = ChecklistItem::query()
             ->where('profile_id', $profile->id)
             ->where('id', $itemId)
-            ->firstOrFail()
-            ->update(['datetime' => now()]);
+            ->firstOrFail();
+
+        // Legacy checklistitem/checklistCheck: the tick belongs to this visitor's session, not
+        // to the item - one person ticking it must not tick it for everyone who scans the code.
+        ChecklistItemChecked::query()->firstOrCreate(
+            ['checklist_item_id' => $item->id, 'session_id' => $request->session()->getId()],
+            ['ip' => (string) $request->ip(), 'datetime' => now()],
+        );
 
         return redirect()->route('scan.show', [$clientUrl, $profileId]);
     }
@@ -852,11 +863,17 @@ class MobileProfileController extends Controller
     {
         $profile = $this->resolveProfile($clientUrl, $profileId);
 
-        ChecklistItem::query()
+        $item = ChecklistItem::query()
             ->where('profile_id', $profile->id)
             ->where('id', $itemId)
-            ->firstOrFail()
-            ->update(['datetime' => null]);
+            ->firstOrFail();
+
+        // Only this session's own tick (legacy matched session and IP; the IP is left out so a
+        // phone that changes network can still untick).
+        ChecklistItemChecked::query()
+            ->where('checklist_item_id', $item->id)
+            ->where('session_id', $request->session()->getId())
+            ->delete();
 
         return redirect()->route('scan.show', [$clientUrl, $profileId]);
     }
